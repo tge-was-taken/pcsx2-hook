@@ -146,6 +146,19 @@ Reference vectors for three more units, each a `pcsx2hook_trace` value (`--trace
 `scripts/hw_vectors_merge.py` unions them across runs, and `scripts/hw_vectors_check.py` checks
 them against models that do not come from the emulator's code.
 
+`PCSX2HOOK_FUNC_VECTORS=DIR` records per-function I/O vectors, with `PCSX2HOOK_FUNC_VECTORS_FUNCS`
+naming a list of `0xSTART 0xEND NAME` lines. Every listed function is hooked at entry and return,
+and needs `--interp ee`, the only path that reports every load and store. One row of
+`DIR/vectors.jsonl` is one call: `a` ($a0-$t3, 64-bit), `f` ($f12-$f19 bits), `stk` (four words at
+$sp), `in` (each load in the call, callees included, of bytes the call had not yet written or
+read), `ret` ($v0, $v1, $f0) and `w` (every store as address, size, old, new, storing pc). A
+store's old value is null outside main RAM and scratchpad. Accesses are attributed to the calls in
+flight on the storing thread by the function the storing pc is in, so they follow thread switches.
+`PCSX2HOOK_FUNC_VECTORS_CAP` (32) bounds the rows per function, half of them needing new register
+arguments; a call past `PCSX2HOOK_FUNC_VECTORS_MAX_ACCESSES` (4096) is written with `"trunc":true`
+and registers only. `DIR/summary.jsonl` has entries, returns and rows per function. DMA, VIF and
+IOP writes are not seen. Needs proper testing beyond the two games it was written for.
+
 `PCSX2HOOK_GS_STREAM` writes the graphics command stream instead of a trace of it: every burst the
 GIF receives, as PCSX2's own GS dump packets, so a host emulating its own PS2 can replay what the
 hardware was sent and compare its own stream against it, and `pcsx2hook_gs_transfer` takes the same

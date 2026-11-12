@@ -4,6 +4,7 @@
 #pragma once
 
 #include "trace/api_trace.h"
+#include "trace/func_vec_trace.h"
 #include "trace/draw_context.h"
 #include "trace/dump_dir.h"
 #include "trace/exec_trace.h"
@@ -30,6 +31,7 @@ public:
     SifTrace& getSif() { return mSif; }
     HwTrace& getHw() { return mHw; }
     ApiTrace& getApi() { return mApi; }
+    FuncVecTrace& getFuncVec() { return mFuncVec; }
     IopTrace& getIop() { return mIop; }
     ExecTrace& getExec() { return mExec; }
     InsnTrace& getInsn() { return mInsn; }
@@ -47,6 +49,7 @@ private:
     SifTrace mSif;
     HwTrace mHw;
     ApiTrace mApi;
+    FuncVecTrace mFuncVec;
     IopTrace mIop;
     ExecTrace mExec;
     InsnTrace mInsn;

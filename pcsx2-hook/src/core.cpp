@@ -218,6 +218,7 @@ bool Core::run(const VMBootParameters& params) {
     diag.getGsTracker().init();
     diag.getTiming().init();
     diag.getExec().enableCalls();
+    diag.getFuncVec().init();
     diag.getApi().init();  // last, so the other tracers' hooked addresses are left alone
 
     if (const char* ap = cfg.getValue("PCSX2HOOK_AUTOPRESS")) {
@@ -275,6 +276,7 @@ bool Core::run(const VMBootParameters& params) {
     diag.getSif().write();
     diag.getVif().write();
     diag.getApi().write();
+    diag.getFuncVec().write();
     diag.getDraws().writeVuTrace();
     diag.getDraws().writeVuWatchTrace();
     diag.getDraws().writeVuJrTrace();
@@ -291,6 +293,7 @@ void Core::onFrame() {
     // frame of its own to a segment of the file.
     GsStream::get().onVSync(0);
     mFrameCount++;
+    Diagnostics::get().getFuncVec().onFrame(mFrameCount);
     onFrameExtra(mFrameCount);
 
     if (mAutopress && !mAutopressScript.empty()) {

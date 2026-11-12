@@ -7,6 +7,7 @@ add_library(pcsx2hook SHARED
 	src/host.cpp
 	src/symbols.cpp
 	src/trace/api_trace.cpp
+	src/trace/func_vec_trace.cpp
 	src/trace/draw_context.cpp
 	src/trace/dump_dir.cpp
 	src/trace/exec_trace.cpp
