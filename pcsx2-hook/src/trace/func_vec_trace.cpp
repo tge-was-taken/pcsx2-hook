@@ -15,6 +15,7 @@
 
 #include "Memory.h"
 #include "R5900.h"
+#include "VU.h"
 #include "config.h"
 #include "diagnostics.h"
 
@@ -43,6 +44,137 @@ void appendBytes(std::string& out, const uint8_t* b, uint32_t n) {
 }
 
 }  // namespace
+
+namespace {
+
+constexpr uint32_t kSnapPage = 4096;
+constexpr uint32_t kSnapBytes = Ps2MemSize::MainRam + Ps2MemSize::Scratch;
+
+uint64_t hashPage(const uint8_t* p) {
+    uint64_t h = 0xCBF29CE484222325ull;
+    for (uint32_t i = 0; i < kSnapPage; i += 8) {
+        uint64_t w;
+        std::memcpy(&w, p + i, 8);
+        h = (h ^ w) * 0x100000001B3ull;
+        h ^= h >> 29;
+    }
+    return h;
+}
+
+void appendHex128(std::string& out, const uint32_t* w) {
+    char buf[40];
+    std::snprintf(buf, sizeof(buf), "\"%08x%08x%08x%08x\"", w[3], w[2], w[1], w[0]);
+    out += buf;
+}
+
+}  // namespace
+
+void FuncVecTrace::initSnap(const char* listPath) {
+    std::ifstream in(listPath);
+    if (!in) {
+        std::fprintf(stderr, "[fvec] cannot read snapshot list %s\n", listPath);
+        return;
+    }
+    std::unordered_set<std::string> names;
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line[0] != '#') names.insert(line.substr(0, line.find_first_of(" \t\r")));
+    }
+    size_t n = 0;
+    for (Func& f : mFuncs) {
+        if (names.count(f.name)) {
+            f.snap = true;
+            n++;
+        }
+    }
+    mSnapDir = mDir + "/snap";
+    std::error_code ec;
+    std::filesystem::create_directories(mSnapDir + "/pages", ec);
+    std::filesystem::create_directories(mSnapDir + "/idx", ec);
+    mSnapFile = std::fopen((mSnapDir + "/snaps.jsonl").c_str(), "w");
+    mSnapPrev.assign(kSnapBytes, 0);
+    mSnapHash.assign(kSnapBytes / kSnapPage, 0);
+    for (uint32_t p = 0; p < kSnapBytes / kSnapPage; p++) mSnapHash[p] = hashPage(&mSnapPrev[p * kSnapPage]);
+    std::fprintf(stderr, "[fvec] snapshots for %zu of %zu listed names, at most %u per function\n", n,
+                 names.size(), mSnapMax);
+}
+
+int FuncVecTrace::writeSnap(Hooks::Context& ctx, const Call& c, int id) {
+    if (!mSnapFile) return -1;
+    const bool post = id >= 0;
+    if (!post) id = mSnapCount++;
+    const uint32_t pages = kSnapBytes / kSnapPage;
+    std::vector<uint64_t> idx(pages);
+    for (uint32_t p = 0; p < pages; p++) {
+        const uint32_t off = p * kSnapPage;
+        const uint8_t* src = off < Ps2MemSize::MainRam ? &eeMem->Main[off] : &eeMem->Scratch[off - Ps2MemSize::MainRam];
+        if (std::memcmp(src, &mSnapPrev[off], kSnapPage) != 0) {
+            std::memcpy(&mSnapPrev[off], src, kSnapPage);
+            mSnapHash[p] = hashPage(src);
+        }
+        const uint64_t h = mSnapHash[p];
+        idx[p] = h;
+        if (mSnapPages.insert(h).second) {
+            char name[64];
+            std::snprintf(name, sizeof(name), "/pages/%016llx", static_cast<unsigned long long>(h));
+            if (FILE* g = std::fopen((mSnapDir + name).c_str(), "wb")) {
+                std::fwrite(src, 1, kSnapPage, g);
+                std::fclose(g);
+            }
+        }
+    }
+    char name[64];
+    std::snprintf(name, sizeof(name), "/idx/%d-%s.bin", id, post ? "post" : "pre");
+    if (FILE* g = std::fopen((mSnapDir + name).c_str(), "wb")) {
+        std::fwrite(idx.data(), 8, idx.size(), g);
+        std::fclose(g);
+    }
+    std::string row;
+    row.reserve(8192);
+    row += "{\"id\":" + std::to_string(id) + ",\"kind\":\"" + (post ? "post" : "pre") + "\",\"fn\":\"";
+    row += mFuncs[c.fn].name;
+    row += "\",\"pc\":";
+    appendHex(row, c.pc);
+    row += ",\"frame\":" + std::to_string(mFrame) + ",\"ra\":";
+    appendHex(row, c.ra);
+    row += ",\"sp\":";
+    appendHex(row, c.sp);
+    row += ",\"gpr\":[";
+    for (int i = 0; i < 32; i++) {
+        if (i) row += ',';
+        appendHex128(row, &ctx.gpr[i * 4]);
+    }
+    row += "],\"hi\":";
+    appendHex128(row, cpuRegs.HI.UL);
+    row += ",\"lo\":";
+    appendHex128(row, cpuRegs.LO.UL);
+    row += ",\"sa\":";
+    appendHex(row, cpuRegs.sa);
+    row += ",\"fpr\":[";
+    for (int i = 0; i < 32; i++) {
+        if (i) row += ',';
+        appendHex(row, fpuRegs.fpr[i].UL);
+    }
+    row += "],\"fcr31\":";
+    appendHex(row, fpuRegs.fprc[31]);
+    row += ",\"facc\":";
+    appendHex(row, fpuRegs.ACC.UL);
+    row += ",\"vf\":[";
+    for (int i = 0; i < 32; i++) {
+        if (i) row += ',';
+        appendHex128(row, VU0.VF[i].UL);
+    }
+    row += "],\"vi\":[";
+    for (int i = 0; i < 32; i++) {
+        if (i) row += ',';
+        appendHex(row, VU0.VI[i].UL);
+    }
+    row += "],\"vacc\":";
+    appendHex128(row, VU0.ACC.UL);
+    row += "}\n";
+    std::fwrite(row.data(), 1, row.size(), mSnapFile);
+    return id;
+}
 
 bool FuncVecTrace::isEnabled() {
     static const bool on = Config::get().getValue("PCSX2HOOK_FUNC_VECTORS") != nullptr;
@@ -161,7 +293,7 @@ void FuncVecTrace::compact(Chain& ch) {
     for (uint32_t slot : ch.calls) {
         Call& c = mCalls[slot];
         if (c.truncated) continue;
-        if (end - c.logStart > mMaxAccesses) {
+        if (end - c.logStart > c.maxAccesses) {
             c.truncated = true;
             continue;
         }
@@ -231,6 +363,7 @@ Hooks::Result FuncVecTrace::onEnter(Hooks::Context& ctx) {
     c.frame = mFrame;
     c.chain = chain;
     c.truncated = false;
+    c.maxAccesses = c.fn >= 0 && mFuncs[c.fn].snap ? mSnapMaxAccesses : mMaxAccesses;
     for (int i = 0; i < 8; i++) c.gpr[i] = ctx.reg64(4 + i);
     for (int i = 0; i < 8; i++) std::memcpy(&c.fpr[i], &ctx.fpr[12 + i], 4);
     uint8_t stk[16] = {};
@@ -243,9 +376,21 @@ Hooks::Result FuncVecTrace::onEnter(Hooks::Context& ctx) {
         // Re-dispatch of an entry that is also a loop head in a frameless leaf.
         c.duplicate = top.pc == ctx.pc && top.sp == ctx.sp;
     }
+    c.snapId = -1;
     if (!c.duplicate) {
         c.logStart = ch.logBase + ch.log.size();
         ch.calls.push_back(slot);
+        if (c.fn >= 0 && mFuncs[c.fn].snap && mFuncs[c.fn].snaps < mSnapMax) {
+            Func& f = mFuncs[c.fn];
+            uint64_t key = 1469598103934665603ull;
+            for (int i = 0; i < 8; i++) key = hashMix(key, c.gpr[i]);
+            for (int i = 0; i < 8; i++) key = hashMix(key, c.fpr[i]);
+            // New register arguments, or entry counts 1, 2, 4, 8, ... so repeated calls spread over the run.
+            if (f.snapKeys.insert(key).second || (f.entries & (f.entries - 1)) == 0) {
+                f.snaps++;
+                c.snapId = writeSnap(ctx, c, -1);
+            }
+        }
     }
     mPending.push_back(slot);
     mCurChain = chain;
@@ -267,6 +412,7 @@ void FuncVecTrace::onExit(Hooks::Context& ctx) {
         mFree.push_back(slot);
         return;
     }
+    if (c.snapId >= 0) writeSnap(ctx, c, c.snapId);
     Chain& ch = mChains[c.chain];
     auto it = std::find(ch.calls.begin(), ch.calls.end(), slot);
     if (it != ch.calls.end()) ch.calls.erase(it, ch.calls.end());
@@ -274,7 +420,9 @@ void FuncVecTrace::onExit(Hooks::Context& ctx) {
     if (c.fn >= 0) {
         Func& f = mFuncs[c.fn];
         f.calls++;
-        if (f.emitted < mCap) emit(c, ctx, ch, logEnd);
+        // Building a row walks the call's whole log, so calls past MAX_ACCESSES are only tried 16 times.
+        const bool heavy = logEnd - c.logStart > mMaxAccesses;
+        if (f.emitted < mCap && (!heavy || f.heavy++ < 16)) emit(c, ctx, ch, logEnd);
     }
     mFree.push_back(slot);
     if (ch.calls.empty()) {
@@ -289,7 +437,7 @@ void FuncVecTrace::onExit(Hooks::Context& ctx) {
 
 void FuncVecTrace::emit(const Call& c, Hooks::Context& ctx, const Chain& ch, uint64_t logEnd) {
     Func& f = mFuncs[c.fn];
-    const bool truncated = c.truncated || logEnd - c.logStart > mMaxAccesses || c.logStart < ch.logBase;
+    const bool truncated = c.truncated || logEnd - c.logStart > c.maxAccesses || c.logStart < ch.logBase;
 
     uint64_t regKey = 1469598103934665603ull;
     for (int i = 0; i < 8; i++) regKey = hashMix(hashMix(regKey, static_cast<uint32_t>(c.gpr[i])),
@@ -453,12 +601,21 @@ void FuncVecTrace::init() {
         std::fprintf(stderr, "[fvec] cannot open %s/vectors.jsonl\n", mDir.c_str());
         return;
     }
+    mSnapMax = static_cast<uint32_t>(cfg.getInt("PCSX2HOOK_FUNC_VECTORS_SNAP_MAX", 12));
+    // Snapshot functions keep their rows whole up to this many accesses; the rest use MAX_ACCESSES.
+    mSnapMaxAccesses = static_cast<uint32_t>(cfg.getInt("PCSX2HOOK_FUNC_VECTORS_SNAP_ACCESSES", 100000));
+    if (const char* snapList = cfg.getValue("PCSX2HOOK_FUNC_VECTORS_SNAP")) initSnap(snapList);
     Hooks::AddGuestMemSink(&funcVecMemSink);
     std::fprintf(stderr, "[fvec] hooked %zu functions (%zu already hooked) -> %s\n", hooked, skipped,
                  mDir.c_str());
 }
 
 void FuncVecTrace::write() {
+    if (mSnapFile) {
+        std::fclose(mSnapFile);
+        mSnapFile = nullptr;
+        std::printf("[fvec] %d snapshots, %zu distinct pages\n", mSnapCount, mSnapPages.size());
+    }
     if (!mFile) return;
     std::fclose(mFile);
     mFile = nullptr;

@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <string>
 #include <unordered_set>
+#include <deque>
 #include <vector>
 
 #include "pcsx2/Hooks.h"
@@ -35,6 +36,10 @@ private:
         std::string name;
         uint64_t entries = 0, calls = 0, emitted = 0, dropped = 0;
         std::unordered_set<uint64_t> fullKeys, regKeys;
+        bool snap = false;
+        uint32_t snaps = 0;
+        uint32_t heavy = 0;
+        std::unordered_set<uint64_t> snapKeys;
     };
     struct Access {
         uint32_t addr, size, pc;
@@ -53,10 +58,12 @@ private:
         uint64_t logStart;
         bool duplicate;
         bool truncated;
+        int snapId;
+        uint32_t maxAccesses;
     };
     struct Chain {
         std::vector<uint32_t> calls;  // indices into mCalls, innermost last
-        std::vector<Access> log;
+        std::deque<Access> log;
         uint64_t logBase = 0;  // absolute index of log[0]
         bool live = false;
     };
@@ -68,6 +75,8 @@ private:
     void compact(Chain& ch);
     void emit(const Call& c, Hooks::Context& ctx, const Chain& ch, uint64_t logEnd);
     bool readOld(uint32_t addr, uint32_t size, uint8_t* out) const;
+    void initSnap(const char* listPath);
+    int writeSnap(Hooks::Context& ctx, const Call& c, int id);
     void fixPending();
 
     std::vector<Func> mFuncs;
@@ -85,6 +94,15 @@ private:
     // A 128-bit store reports only its low half, so its new value is read back on the next event.
     int mPendingWideChain = -1;
     size_t mPendingWideIndex = 0;
+    // Full-memory snapshots at entry and return of listed functions: 4 KiB pages stored once by hash.
+    std::string mSnapDir;
+    FILE* mSnapFile = nullptr;
+    uint32_t mSnapMax = 0;
+    uint32_t mSnapMaxAccesses = 0;
+    int mSnapCount = 0;
+    std::vector<uint8_t> mSnapPrev;
+    std::vector<uint64_t> mSnapHash;
+    std::unordered_set<uint64_t> mSnapPages;
     uint64_t mDroppedAccesses = 0, mDroppedKernel = 0, mDroppedUnknown = 0, mVectors = 0, mTruncated = 0;
 };
 
