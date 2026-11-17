@@ -65,7 +65,8 @@ namespace Hooks
 
 	using PostHandler = void (*)(Context& ctx);
 
-	void Register(u32 pc, Handler pre, PostHandler post = nullptr);
+	// inSyncCall: also run while the host is inside a call into the guest (CallEERaw).
+	void Register(u32 pc, Handler pre, PostHandler post = nullptr, bool inSyncCall = false);
 	bool IsHooked(u32 pc);
 
 	void SetReturnSentinel(u32 addr);

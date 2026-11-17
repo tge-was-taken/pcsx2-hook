@@ -590,7 +590,7 @@ void FuncVecTrace::init() {
             skipped++;
             continue;
         }
-        Hooks::Register(f.start, &funcVecEnterHook, &funcVecExitHook);
+        Hooks::Register(f.start, &funcVecEnterHook, &funcVecExitHook, true);
         hooked++;
     }
     mDir = cfg.getValue("PCSX2HOOK_FUNC_VECTORS");

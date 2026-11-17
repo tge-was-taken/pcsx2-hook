@@ -23,6 +23,7 @@ namespace
 	{
 		Hooks::Handler pre = nullptr;
 		Hooks::PostHandler post = nullptr;
+		bool inSyncCall = false;
 	};
 	std::unordered_map<u32, HookPair> s_hooks;
 	Hooks::Observer s_observer = nullptr;
@@ -71,9 +72,9 @@ namespace
 	}
 } // namespace
 
-void Hooks::Register(u32 pc, Handler pre, PostHandler post)
+void Hooks::Register(u32 pc, Handler pre, PostHandler post, bool inSyncCall)
 {
-	s_hooks[pc] = {pre, post};
+	s_hooks[pc] = {pre, post, inSyncCall};
 }
 
 bool Hooks::IsHooked(u32 pc)
@@ -154,8 +155,14 @@ int Hooks::Dispatch()
 	if (s_callMarker != 0 && pc == s_callMarker)
 		eeSyncCallReturn();
 
-	if (eeInSyncCall())
-		return 0;
+	const bool inSyncCall = eeInSyncCall() != 0;
+	// In a sync call only hooks registered for it run, and the sentinel only returns their calls.
+	if (inSyncCall && (s_returnSentinel == 0 || pc != s_returnSentinel))
+	{
+		const auto it = s_hooks.find(pc);
+		if (it == s_hooks.end() || !it->second.inSyncCall)
+			return 0;
+	}
 
 	if (s_returnSentinel != 0 && pc == s_returnSentinel)
 	{
@@ -173,7 +180,7 @@ int Hooks::Dispatch()
 				pr.post(ctx);
 			}
 			cpuRegs.pc = pr.realRa;
-			if (s_pauseWhenIdle && s_returnStack.empty() && VMManager::GetState() == VMState::Running)
+			if (!inSyncCall && s_pauseWhenIdle && s_returnStack.empty() && VMManager::GetState() == VMState::Running)
 			{
 				s_pauseWhenIdle = false;
 				VMManager::SetState(VMState::Paused);
@@ -201,7 +208,7 @@ int Hooks::Dispatch()
 		return 0;
 	const HookPair& h = it->second;
 	Context ctx = liveContext(pc);
-	if (s_observer)
+	if (s_observer && !inSyncCall)
 		s_observer(ctx);
 	if (h.pre && h.pre(ctx) == Result::Exit)
 	{
