@@ -603,7 +603,7 @@ void FuncVecTrace::init() {
     }
     mSnapMax = static_cast<uint32_t>(cfg.getInt("PCSX2HOOK_FUNC_VECTORS_SNAP_MAX", 12));
     // Snapshot functions keep their rows whole up to this many accesses; the rest use MAX_ACCESSES.
-    mSnapMaxAccesses = static_cast<uint32_t>(cfg.getInt("PCSX2HOOK_FUNC_VECTORS_SNAP_ACCESSES", 100000));
+    mSnapMaxAccesses = static_cast<uint32_t>(cfg.getInt("PCSX2HOOK_FUNC_VECTORS_SNAP_ACCESSES", 4096));
     if (const char* snapList = cfg.getValue("PCSX2HOOK_FUNC_VECTORS_SNAP")) initSnap(snapList);
     Hooks::AddGuestMemSink(&funcVecMemSink);
     std::fprintf(stderr, "[fvec] hooked %zu functions (%zu already hooked) -> %s\n", hooked, skipped,
