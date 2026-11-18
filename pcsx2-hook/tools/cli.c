@@ -84,13 +84,13 @@ typedef struct
 	char addr[96];       /* wait, write: [*]SYM[+OFF][:SIZE], or @FN for a call's result;
 	                      * SYM may be $NAME for a binding */
 	char symbol[64];     /* call */
-	char argSym[4][64];  /* call: a nonempty entry is the address of that symbol */
-	char argVar[4][32];  /* call: a nonempty entry is the value of that binding */
+	char argSym[8][64];  /* call: a nonempty entry is the address of that symbol */
+	char argVar[8][32];  /* call: a nonempty entry is the value of that binding; write: [0] is the value */
 	char bind[32];       /* call: names the result; vec: names the buffer's address */
 	uint32_t words[4];   /* vec */
 	char text[1008];     /* str: the string, which is also the most the scratch buffer holds */
 	char line[96];       /* the step as written, for messages */
-	uint32_t args[4];
+	uint32_t args[8];    /* call: $a0-$a3 then $t0-$t3 */
 	int argCount;
 	uint32_t fargs[4];   /* call: float arguments as raw bits, in $f12 up; counted apart from args */
 	int fargCount;
@@ -488,9 +488,9 @@ static int isVerb(const char* line, const char* verb)
 	return strncmp(line, verb, len) == 0 && strchr(" \t\r\n", line[len]) != NULL;
 }
 
-/* wait BOUND ADDR OP VALUE | write|or ADDR VALUE | sample ADDR | at [+]FRAME |
+/* wait BOUND ADDR OP VALUE | write|or ADDR VALUE | write ADDR $NAME | sample ADDR | at [+]FRAME |
  * peek NAME ADDR | str NAME "TEXT" | vec NAME W0 W1 W2 W3 | sequence N [A B C] |
- * call SYM [A0 A1 ..] [-> NAME] | ticks N, where an argument is a number, &SYMBOL
+ * call SYM [A0 .. A7] [-> NAME] | ticks N, where an argument is a number, &SYMBOL
  * or $NAME (commas between arguments are allowed), and an ADDR may use $NAME as its
  * symbol. ticks N runs N more frames after the steps before it, then stops the run
  * at that frame (the capture point); it is the last step, at most once.
@@ -519,6 +519,11 @@ static int parseStep(const char* line)
 		if (step.op < 0 || step.bound == 0)
 			return -1;
 		s_stepWaits++;
+		return addStep(&step) ? 1 : -1;
+	}
+	if (sscanf(line, " write %95s $%31s", step.addr, step.argVar[0]) == 2)
+	{
+		step.kind = kStepWrite;
 		return addStep(&step) ? 1 : -1;
 	}
 	if (sscanf(line, " write %95s %i", step.addr, (int*)&step.value) == 2)
@@ -706,7 +711,7 @@ static int parseStep(const char* line)
 				step.fargCount++;
 				continue;
 			}
-			if (a == 4)
+			if (a == 8)
 				return -1;
 			if (*at == '&' || *at == '$')
 			{
@@ -1279,6 +1284,11 @@ static void runSteps(void)
 				failScript();
 				return;
 			}
+			if (step->argVar[0][0] && !lookupBinding(step->argVar[0], &step->value, 0))
+			{
+				failScript();
+				return;
+			}
 			if (step->orBits)
 			{
 				uint32_t old = 0;
@@ -1350,7 +1360,7 @@ static void runSteps(void)
 		else
 		{
 			uint32_t pc = pcsx2hook_find_symbol(s_ctx, step->symbol);
-			uint32_t args[4];
+			uint32_t args[8];
 			uint32_t result;
 
 			if (pc == 0)
@@ -1517,7 +1527,7 @@ static void usage(FILE* f)
 		"  --set NAME=VALUE    any other library setting, by its PCSX2HOOK_ variable name\n"
 		"  --press F:BUTTON[:N]  press BUTTON at frame F for N frames; repeat for more\n"
 		"  --script FILE       lines of \"FRAME BUTTON [HOLD]\", # comments, plus in-order steps from the\n"
-		"                      call anchor: \"wait BOUND ADDR OP VALUE\", \"write ADDR VALUE\",\n"
+		"                      call anchor: \"wait BOUND ADDR OP VALUE\", \"write ADDR VALUE|$NAME\",\n"
 		"                      \"or ADDR VALUE\", \"at [+]FRAME\", \"ticks N\" (last step: N more frames,\n"
 		"                      then write frame.png, alpha.png, display.png and stop),\n"
 		"                      \"call SYM [ARGS] [-> NAME]\" (an arg is a number, &SYM, $NAME for a bound\n"
